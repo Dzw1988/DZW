@@ -606,9 +606,10 @@
       });
     }
 
-    // 自动加载网站官方 Favicon，失败时回退到原本的 Emoji
+    // 首次打开即并发竞速加载官方 Favicon，任一源成功立即渲染，全部失败保留原 Emoji
     function loadOfficialFavicons() {
       const cards = document.querySelectorAll('.nav-card');
+      const CACHE_PREFIX = 'nav_favicon_v1_';
 
       cards.forEach(card => {
         const href = card.getAttribute('href');
@@ -624,40 +625,69 @@
           if (domain === 'swupdate.openvpn.org') domain = 'openvpn.net';
 
           const fallbackEmoji = badge.textContent.trim();
-          const img = document.createElement('img');
-          
-          // 使用高清 Favicon 聚合服务（支持国内外快速访问）
-          img.src = `https://favicon.im/${domain}?larger=true`;
-          img.alt = domain;
-          img.loading = 'lazy';
+          const cachedUrl = localStorage.getItem(CACHE_PREFIX + domain);
 
-          // 图标加载成功：替换掉 Emoji
-          img.onload = () => {
-            // 部分接口在找不到图标时会返回 1x1 像素的透明图，过滤掉这种情况
-            if (img.naturalWidth > 1 && img.naturalHeight > 1) {
-              badge.innerHTML = '';
-              badge.appendChild(img);
+          const candidateUrls = [
+            ...(cachedUrl ? [cachedUrl] : []),
+            `https://favicon.im/${domain}?larger=true`,
+            `https://www.google.com/s2/favicons?domain=${domain}&sz=64`,
+            `https://icons.duckduckgo.com/ip3/${domain}.ico`,
+            `https://${domain}/favicon.ico`
+          ];
+
+          // 去重
+          const urls = [...new Set(candidateUrls)];
+          let resolved = false;
+          let failedCount = 0;
+
+          const applyIcon = (validUrl) => {
+            if (resolved) return;
+            resolved = true;
+            try {
+              localStorage.setItem(CACHE_PREFIX + domain, validUrl);
+            } catch (err) {}
+            const img = document.createElement('img');
+            img.src = validUrl;
+            img.alt = domain;
+            badge.innerHTML = '';
+            badge.appendChild(img);
+          };
+
+          const handleFail = () => {
+            failedCount++;
+            if (!resolved && failedCount >= urls.length) {
+              badge.textContent = fallbackEmoji;
             }
           };
 
-          // 图标加载失败（如无网或接口超时）：保留原本的 Emoji 不变
-          img.onerror = () => {
-            badge.textContent = fallbackEmoji;
-          };
+          // 并发探测所有候选图标源，谁先返回有效图标就立即显示谁
+          urls.forEach(src => {
+            const probe = new Image();
+            probe.onload = () => {
+              if (probe.naturalWidth > 1 && probe.naturalHeight > 1) {
+                applyIcon(src);
+              } else {
+                handleFail();
+              }
+            };
+            probe.onerror = handleFail;
+            probe.src = src;
+          });
         } catch (e) {
           // 链接解析异常时保持原样
         }
       });
     }
 
-    // 页面初始化
-    window.addEventListener('DOMContentLoaded', () => {
+    // 页面初始化（脚本位于 body 底部，DOM 已就绪，立即触发主题与图标加载）
+    (function initPage() {
       const savedTheme = localStorage.getItem("theme");
       if (savedTheme === "dark") {
         document.body.setAttribute("data-theme", "dark");
       }
       loadOfficialFavicons();
-    });
+    })();
   </script>
 </body>
 </html>
+```[cite: 2]
